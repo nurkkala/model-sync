@@ -514,3 +514,58 @@ def test_input_ending_at_the_question_leaves_settings_and_still_writes(answer, r
     pi = json.loads((root / "pi" / "models.json").read_text())
     assert "new:3b" in [model["id"] for model in pi["providers"]["local"]["models"]]
     assert "new:3b" in (root / "opencode.jsonc").read_text()
+
+
+# --- `show` prints each consumer's files and never a key (TODO-010-show-files)
+
+
+def test_show_prints_every_file_of_every_consumer_with_keys_redacted(run, root):
+    (root / "pi" / "settings.json").write_text('{"defaultModel": "big:7b"}\n')
+    result = run("show")
+    assert result.exit_code == 0, result.output
+    assert f"pi  {root}/pi/models.json" in result.output
+    assert f"pi  {root}/pi/settings.json" in result.output
+    assert f"opencode  {root}/opencode.jsonc" in result.output
+    assert "sk-keep-me" not in result.output
+    assert '"apiKey": "<redacted>"' in result.output
+    assert "// the owner's opening comment" in result.output
+    assert '"defaultModel": "big:7b"' in result.output
+    rules = [line for line in result.output.splitlines() if line.endswith("━━━")]
+    assert [rule.split("━")[0] for rule in rules] == [
+        "pi  2 files ",
+        "opencode  1 file ",
+    ]
+
+
+def test_show_takes_consumer_names_and_says_when_a_file_is_missing(run, root):
+    result = run("show", "pi")
+    assert "opencode" not in result.output
+    assert f"pi  {root}/pi/settings.json\n  no such file" in result.output
+    assert run("show", "nobody").exit_code == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (
+            '{ "apiKey": "sk-1", "maxTokens": 5 }',
+            '{ "apiKey": "<redacted>", "maxTokens": 5 }',
+        ),
+        ('"api_key": "a \\" b",', '"api_key": "<redacted>",'),
+        ("    apiKey: '!op read x'\n", "    apiKey: <redacted>\n"),
+        ("  Authorization: Bearer abc\n", "  Authorization: <redacted>\n"),
+        ("  - token: abc\n", "  - token: <redacted>\n"),
+        ("  maxTokens: 32768\n", "  maxTokens: 32768\n"),
+        ("  authHeader: true\n", "  authHeader: true\n"),
+    ],
+)
+def test_redact_hides_a_key_in_json_and_yaml_and_nothing_else(text, shown):
+    assert cli.redact(text) == shown
+
+
+def test_show_colors_through_a_pipe_only_when_told_to(run):
+    assert "\x1b[" not in run("show").output
+    colored = run("show", "--color").output
+    assert "\x1b[" in colored
+    assert "sk-keep-me" not in colored
+    assert "\x1b[" not in run("show", "--no-color").output

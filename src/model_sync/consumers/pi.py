@@ -45,6 +45,9 @@ class Pi(Consumer):
             settings = None
         self.settings = settings if isinstance(settings, dict) else None
 
+    def files(self) -> list[Path]:
+        return [self.path, self.path.with_name("settings.json")]
+
     def current(self, provider_id: str) -> dict[str, dict[str, Any]] | None:
         block = self.data.get("providers", {}).get(provider_id)
         if block is None:

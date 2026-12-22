@@ -78,6 +78,10 @@ todo-details:  ## The same, with each ticket's opening paragraph, through your p
 status:  ## Ask every provider in the index what it serves
 	@uv run model-sync status
 
+.PHONY: show
+show:  ## Print each consumer's files as they are now, with every key redacted
+	@uv run model-sync show
+
 .PHONY: diff
 diff:  ## Show what `model-sync apply` would change, writing nothing
 	@uv run model-sync diff

@@ -12,7 +12,7 @@ import re
 import subprocess
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -55,6 +55,10 @@ class Provider(BaseModel):
     name: str | None = None
     # A literal, `$NAME` / `${NAME}` from the environment, or `!command` whose output is the key.
     api_key: str | None = None
+    # Whether what is sent to this provider stays on hardware and networks its owner
+    # runs. Declared, never guessed from the URL: a tunnel and a forwarding gateway both
+    # answer at 127.0.0.1. A zone admits a provider only when this says `local`.
+    reach: Literal["local", "cloud"] | None = None
     # False probes the provider for `status` and writes it to no consumer.
     sync: bool = True
     timeout: float = 5.0
@@ -82,11 +86,20 @@ class ConsumerConfig(BaseModel):
     providers: list[str] | None = None
 
 
+class Zone(BaseModel):
+    """Directories in which an agent may use local providers alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paths: list[Path] = Field(min_length=1)
+
+
 class Index(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     providers: dict[str, Provider] = Field(default_factory=dict)
     consumers: dict[str, ConsumerConfig] = Field(default_factory=dict)
+    zones: dict[str, Zone] = Field(default_factory=dict)
 
 
 def config_path() -> Path:

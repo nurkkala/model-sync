@@ -115,6 +115,38 @@ def litellm(provider: Provider, client: httpx.Client) -> list[Model]:
     return models
 
 
+@probe("omlx")
+def omlx(provider: Provider, client: httpx.Client) -> list[Model]:
+    """`/v1/models` lists what a request may name; `/v1/models/status` adds limits and reasoning."""
+    rows = client.get("/v1/models").raise_for_status().json().get("data", [])
+    status = client.get("/v1/models/status").raise_for_status().json()
+    # The status rows are keyed by the id on disk, and `/v1/models` lists a model under
+    # its alias when it has one.
+    detail = {}
+    for row in status.get("models", []):
+        detail[row["id"]] = row
+        if row.get("model_alias"):
+            detail[row["model_alias"]] = row
+    models = []
+    for row in rows:
+        # Embedders, rerankers, and the audio and document models are listed too.
+        kind = row.get("model_type")
+        if kind not in (None, "llm", "vlm"):
+            continue
+        more = detail.get(row["id"], {})
+        levels = more.get("reasoning_levels")
+        models.append(
+            Model(
+                id=row["id"],
+                context=row.get("max_model_len"),
+                max_output=more.get("max_tokens"),
+                vision=None if kind is None else kind == "vlm",
+                reasoning=None if levels is None else bool(levels),
+            )
+        )
+    return models
+
+
 @probe("openai")
 def openai(provider: Provider, client: httpx.Client) -> list[Model]:
     """Any OpenAI-compatible server: `/v1/models` gives ids and nothing else."""

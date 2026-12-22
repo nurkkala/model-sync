@@ -18,12 +18,12 @@ import stat
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from model_sync.index import ConsumerConfig, Provider
+from model_sync.index import ConsumerConfig, Provider, Zone
 from model_sync.resolve import Resolved
 
 
@@ -40,6 +40,26 @@ class Reference:
     model_id: str
     # The consumer's own handle on the setting, for `repoint` and `drop`.
     key: Any = None
+
+
+@dataclass
+class ZonePlan:
+    """What writing one zone into a consumer's file would change."""
+
+    name: str
+    paths: int
+    # The zone has no entry in the file yet.
+    created: bool = False
+    # Models offered inside the zone, as `provider/model`.
+    allowed: list[str] = field(default_factory=list)
+    disallowed: list[str] = field(default_factory=list)
+    # Providers refused inside the zone.
+    refused: list[str] = field(default_factory=list)
+    admitted: list[str] = field(default_factory=list)
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.allowed or self.disallowed or self.refused or self.admitted)
 
 
 class Consumer(ABC):
@@ -84,6 +104,21 @@ class Consumer(ABC):
     @abstractmethod
     def text(self) -> str:
         """The file as it would be written."""
+
+    def stage_zones(
+        self, zones: dict[str, Zone], local: dict[str, list[str] | None]
+    ) -> list[ZonePlan] | None:
+        """Make each zone admit the local providers alone, in memory.
+
+        `local` maps each provider the index marks local to the models it serves now,
+        or to None when that is not known in this run. Returns None from a consumer
+        with no per-directory setting the tool writes.
+        """
+        return None
+
+    def files(self) -> list[Path]:
+        """Every file this consumer reads or writes, the model list first."""
+        return [self.path]
 
     def pending(self, models_changed: bool) -> list[tuple[Path, str]]:
         """The files to write, each with its new text."""
@@ -140,4 +175,4 @@ def v1_url(provider: Provider) -> str:
     return provider.base_url.rstrip("/") + "/v1"
 
 
-from model_sync.consumers import opencode, pi  # noqa: F401
+from model_sync.consumers import omp, opencode, pi  # noqa: F401

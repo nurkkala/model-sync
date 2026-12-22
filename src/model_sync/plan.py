@@ -11,7 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from model_sync.consumers import CONSUMERS, Consumer, ConsumerError, Reference
+from model_sync.consumers import (
+    CONSUMERS,
+    Consumer,
+    ConsumerError,
+    Reference,
+    ZonePlan,
+)
 from model_sync.index import Index
 from model_sync.probes import ProbeResult
 from model_sync.resolve import deep_merge, resolve
@@ -67,10 +73,20 @@ class ConsumerPlan:
     live: list[tuple[str, str]] = field(default_factory=list)
     error: str | None = None
     consumer: Consumer | None = None
+    # None when the index has no zones or this kind of consumer is written none.
+    zones: list[ZonePlan] | None = None
+    # Why the zones were left as the file has them.
+    zone_error: str | None = None
+    # The index has zones, whether or not this consumer is written them.
+    zoned: bool = False
+
+    @property
+    def models_changed(self) -> bool:
+        return any(provider.has_changes for provider in self.providers)
 
     @property
     def has_changes(self) -> bool:
-        return any(provider.has_changes for provider in self.providers)
+        return self.models_changed or any(zone.has_changes for zone in self.zones or [])
 
 
 def entry_changes(
@@ -147,6 +163,20 @@ def plan_consumer(
             except ConsumerError as error:
                 plan.error = str(error)
                 return plan
+
+    if index.zones:
+        plan.zoned = True
+        # Every provider the index marks local is admitted, whether or not this consumer
+        # is written its models. Only one that answered in this run changes the list.
+        local = {
+            provider_id: served.get(provider_id)
+            for provider_id, provider in index.providers.items()
+            if provider.reach == "local"
+        }
+        try:
+            plan.zones = consumer.stage_zones(index.zones, local)
+        except ConsumerError as error:
+            plan.zone_error = str(error)
 
     plan.live = [
         (provider_id, model_id)

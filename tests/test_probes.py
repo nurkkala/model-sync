@@ -103,6 +103,56 @@ def test_litellm_reads_model_info_and_sends_the_key(monkeypatch):
     assert seen[0].headers["authorization"] == "Bearer sk-from-env"
 
 
+def test_omlx_joins_the_model_list_to_its_status_and_drops_what_cannot_chat():
+    routes = {
+        "/v1/models": {
+            "data": [
+                {"id": "seer", "model_type": "vlm", "max_model_len": 262144},
+                {"id": "plain", "model_type": "llm", "max_model_len": 32768},
+                {"id": "embed", "model_type": "embedding", "max_model_len": 512},
+                {"id": "say", "model_type": "audio_tts"},
+                {"id": "tier"},
+            ]
+        },
+        "/v1/models/status": {
+            "models": [
+                {
+                    "id": "seer-on-disk",
+                    "model_alias": "seer",
+                    "max_tokens": 32768,
+                    "reasoning_levels": ["off", "low", "high"],
+                },
+                {"id": "plain", "max_tokens": 8192, "reasoning_levels": []},
+                {"id": "hidden", "max_tokens": 1, "reasoning_levels": ["on"]},
+            ]
+        },
+    }
+    result = run_probe(Provider(kind="omlx", base_url="http://x"), serve(routes))
+    assert [model.model_dump(exclude_none=True) for model in result.models] == [
+        {
+            "id": "seer",
+            "context": 262144,
+            "max_output": 32768,
+            "vision": True,
+            "reasoning": True,
+        },
+        {
+            "id": "plain",
+            "context": 32768,
+            "max_output": 8192,
+            "vision": False,
+            "reasoning": False,
+        },
+        {"id": "tier"},
+    ]
+
+
+def test_omlx_refused_its_status_is_unreachable():
+    routes = {"/v1/models": {"data": [{"id": "m"}]}, "/v1/models/status": 401}
+    result = run_probe(Provider(kind="omlx", base_url="http://x"), serve(routes))
+    assert result.error == "HTTP 401 from /v1/models/status"
+
+
 def test_openai_lists_ids_only():
     routes = {"/v1/models": {"data": [{"id": "m1"}, {"id": "m2"}]}}
     result = run_probe(Provider(kind="openai", base_url="http://x"), serve(routes))

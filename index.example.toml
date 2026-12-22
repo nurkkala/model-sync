@@ -13,6 +13,10 @@ kind = "ollama"
 base_url = "http://127.0.0.1:11434"   # the server's root, without /v1
 name = "Ollama (this machine)"
 
+# What is sent here stays on this machine. A zone admits a provider marked local and no
+# other; the address is never taken as proof.
+reach = "local"
+
 # Ollama reports no output limit, so every model here gets this one unless it names its own.
 max_output = 16384
 
@@ -32,6 +36,15 @@ compatibility = { reasoningField = "reasoning" }
 [providers.ollama.models."qwen3:4b"]
 name = "Qwen3 4B"
 max_output = 8192
+
+[providers.omlx]
+kind = "omlx"
+base_url = "http://127.0.0.1:8000"
+name = "oMLX (this machine)"
+
+# oMLX refuses a request without its key, which it keeps in its own settings file. pi is
+# given this line as written and runs the command itself.
+api_key = "!jq -r .auth.api_key ~/.omlx/settings.json"
 
 [providers.gateway]
 kind = "litellm"
@@ -59,11 +72,22 @@ base_url = "https://api.example.com"
 api_key = "!security find-generic-password -s example-api -w"
 sync = false
 
+# --- Zones
+
+# Directories in which an agent may use local providers alone. Written to an omp consumer,
+# as two entries in its config.yml scoped to these paths.
+[zones.work]
+paths = ["~/work/client-a", "~/work/client-b"]
+
 # --- Consumers
 
 [consumers.pi]
 kind = "pi"
 path = "~/.pi/agent/models.json"
+
+[consumers.omp]
+kind = "omp"
+path = "~/.omp/agent/models.yml"
 
 [consumers.opencode]
 kind = "opencode"

@@ -1,26 +1,28 @@
 # model-sync
 
-A coding agent such as [pi](https://pi.dev) or [opencode](https://opencode.ai) reads the
-models of a local server from a list someone typed into its configuration, and that list
-goes stale the first time a model is pulled or removed. `model-sync` asks each server
-which models it serves and writes the answer into every agent's file.
+A coding agent such as [pi](https://pi.dev), [opencode](https://opencode.ai), or
+[omp](https://omp.sh) reads the models of a local server from a list someone typed into
+its configuration, and that list goes stale the first time a model is pulled or removed.
+`model-sync` asks each server which models it serves and writes the answer into every
+agent's file.
 
 ```sh
 model-sync status   # ask every provider, show what each serves
 model-sync diff     # show what apply would change in each file, writing nothing
 model-sync apply    # write, keeping a backup of each file replaced
+model-sync show     # print each agent's files as they are now, keys redacted
 ```
 
 On a terminal, `apply` also asks what to do with a setting that names a model no longer
 served: replace it with a live one, remove it, or leave it.
 
-`diff` and `apply` take consumer names (`model-sync apply pi`) and act on every consumer
-when given none. `diff --exit-code` exits 1 when any file would change.
+`diff`, `apply`, and `show` take consumer names (`model-sync apply pi`) and act on every
+consumer when given none. `diff --exit-code` exits 1 when any file would change.
 
 ## Terms
 
-A **provider** is a server that serves models: an Ollama daemon, a LiteLLM gateway, a
-cloud API. A **consumer** is a program whose configuration file lists models. The
+A **provider** is a server that serves models: an Ollama daemon, an oMLX server, a
+LiteLLM gateway, a cloud API. A **consumer** is a program whose configuration file lists models. The
 **index** is the one file kept by hand, `~/.config/model-sync/index.toml`. It lists the
 providers to ask and the consumer files to write, and it holds corrections to what a
 provider reports.
@@ -34,14 +36,16 @@ provider reports.
    not mention still appears, with the reported values and a name made from its id.
 3. **The tool owns one thing in a consumer's file: the model list of each provider in the
    index.** Every other key stays as it was, including providers the index does not list,
-   with the one exception rule 4 describes. Inside an owned list the tool is the sole
+   with two exceptions: the one rule 4 describes, and the entries of a [zone](#zones)
+   where the index names one. Inside an owned list the tool is the sole
    author, so a hand edit there is overwritten at the next `apply`. Put the correction in
    the index.
 4. **A setting that points at a model no longer served draws a warning and blocks
-   nothing.** The tool checks pi's default model and opencode's `model` and
-   `agents.*.model`. `status` and `diff` report such a setting and leave it alone. So does
-   `apply` when its input is no terminal. On a terminal, `apply` asks about each one (see
-   [Stale settings](#stale-settings)) and edits a setting only on your answer.
+   nothing.** The tool checks pi's default model, opencode's `model` and
+   `agents.*.model`, and omp's `modelRoles`. `status` and `diff` report such a setting
+   and leave it alone. So does `apply` when its input is no terminal. On a terminal,
+   `apply` asks about each one (see [Stale settings](#stale-settings)) and edits a
+   setting only on your answer.
 5. **Nothing runs unless you run it.** There is no daemon and no schedule.
 
 ## The index
@@ -79,6 +83,7 @@ A provider takes these keys:
 | `name` | Display name, used when the tool creates the provider's block in a file |
 | `api_key` | A literal key, `$NAME` or `${NAME}` from the environment, or `!command` whose output is the key |
 | `sync` | `false` shows the provider in `status` and writes it to no consumer (default `true`) |
+| `reach` | `"local"` when what is sent to the provider stays on hardware and networks you run, `"cloud"` when it does not. A [zone](#zones) admits a provider marked `local` and no other. |
 | `timeout` | Seconds to wait for each answer (default 5) |
 | `exclude` | Glob patterns of model ids to leave out |
 | `max_output` | Output limit for every model without one of its own |
@@ -98,6 +103,8 @@ A consumer takes `kind`, `path`, and optionally `providers`, a list of provider 
 restricts what the consumer receives. Without it a consumer receives every provider whose
 `sync` is true.
 
+A zone, `[zones.<name>]`, takes `paths`, a list of directories (see [Zones](#zones)).
+
 An unknown key anywhere in the index is an error that shows the key.
 
 [`index.example.toml`](index.example.toml) is a commented index to copy and change. A test
@@ -109,6 +116,7 @@ loads it, so it stays true to the schema.
 | --- | --- | --- |
 | `litellm` | `/model/info` | Ids, input and output limits, vision, tools, reasoning, as the gateway's operator configured them |
 | `ollama` | `/api/tags`, then `/api/show` for each model | Ids, context window, vision, tools, reasoning. Embedding models are dropped. |
+| `omlx` | `/v1/models`, then `/v1/models/status` | Ids, context window, output limit, vision, reasoning. Embedding, reranking, and audio models are dropped. |
 | `openai` | `/v1/models` | Ids alone |
 
 pi and opencode each carry a catalog of cloud models and refresh it themselves, so a
@@ -120,12 +128,20 @@ key works and what the key can reach.
 | Kind | File | How it is edited |
 | --- | --- | --- |
 | `opencode` | `opencode.jsonc` | Edited as text. The span of the provider's `models` value is replaced and nothing else, so comments outside that span survive and comments inside it do not. |
+| `omp` | `models.yml` | Loaded as YAML and written back with the provider's `models` list replaced. Comments and key order survive. A key the tool does not write, such as `cost`, leaves an entry it rewrites. |
 | `pi` | `models.json` | Loaded as JSON and written back with the provider's `models` list replaced. pi reads the file again each time `/model` opens. |
 
 When a file has no block for a provider, the tool creates one from the index: the
 endpoint at `base_url` plus `/v1`, and for pi the `api_key` setting as written (pi
 resolves `$NAME` and `!command` itself). It writes no key into an opencode file, since
-opencode keeps keys in its own store.
+opencode keeps keys in its own store. For omp the block is the same as pi's with two
+differences: `$NAME` is written as `NAME`, which omp reads as a variable's name, and a
+provider without a key gets `auth: none`.
+
+omp asks an Ollama server for its models by itself when the provider's block carries
+`discovery`, and lays the block's `models` list over what it finds. The tool leaves
+`discovery` alone and writes the list, so the names and limits in the index reach omp
+either way.
 
 A provider whose entries already match is left untouched, so its hand formatting stays.
 
@@ -159,13 +175,93 @@ agent. A comment on a line of its own above the removed text stays where it was.
 and `defaultModel` changed or removed and every other key kept in order; the file's hand
 formatting is lost.
 
+omp keeps one model per role under `modelRoles` in `config.yml` beside `models.yml`, each
+written `provider/model` with an optional thinking level after a last colon. Every role is
+checked. A replaced role keeps its level, a removed role is deleted, and `modelRoles` goes
+after its last role. The file's comments and key order survive and its indentation is
+rewritten. `enabledModels` in the same file is a filter and is never checked or edited.
+
+## Zones
+
+A zone is a set of directories in which an agent may use local providers alone:
+
+```toml
+[providers.ollama]
+reach = "local"
+
+[zones.work]
+paths = ["~/work/client-a", "~/work/client-b"]
+```
+
+`reach` is declared and never guessed from the URL, since a tunnel to another network and
+a gateway that forwards to a cloud API both answer at `127.0.0.1`. A provider with no
+`reach` is treated as not local.
+
+Zones are written to an `omp` consumer and to no other kind. `diff` and `apply` say so
+for each consumer they skip. In omp's `config.yml` a zone is two entries scoped to the
+zone's paths, and each does a different job, measured against omp 19.8.8:
+
+| Entry | Holds | What omp does with it |
+| --- | --- | --- |
+| `disabledProviders` | Every provider omp lists that the index does not mark local | Refuses the provider in those directories and beneath them, `--model` included |
+| `enabledModels` | The models the local providers serve now | Offers those models and falls back to one of them when the default is not among them. `--model` gets past it. |
+
+The first entry is the limit and the second is a convenience. Four rules follow from
+that:
+
+1. **A provider leaves the refused list only when the index marks it local.** omp is
+   asked which providers it has (`omp models --json`, run from `/`), and it omits one
+   that is disabled, so a provider already refused stays refused however omp answers.
+2. **A zone is left as it is when omp cannot be asked.** The model lists are still
+   written.
+3. **A local provider that could not be reached keeps the models its zone offers**, as
+   rule 1 of the tool keeps its entries.
+4. **The entries are found by their paths.** An entry scoped to exactly the zone's
+   directories is the zone's, and is created when there is none. Change a zone's paths
+   and the old entries stay in the file, still refusing, until you remove them.
+
+`status` prints each provider's `reach` and, for each zone, its paths, the providers it
+admits with what each serves now, the providers it refuses, and the consumers that are
+and are not written it. That is the index's account and asks no agent. `diff` says
+whether an agent's file agrees, and `show` prints the file.
+
+Write a path as omp reports it. On macOS omp sees `/tmp/x` where the shell may say
+`/private/tmp/x`, and a scope that names the second never matches.
+
+What a zone does not cover:
+
+- A provider omp gains after the last `apply`, such as one you log in to, is open in the
+  zone until the next `apply`.
+- A role in `modelRoles` that names a cloud model is not checked against the zone. omp
+  refuses the provider there; what the role falls back to was not measured.
+- omp's web search and other tools that reach the network are no part of this.
+
+Writing a zone rewrites `config.yml` through the YAML parser: comments and key order
+survive, and the file's indentation changes.
+
+## Reading the files
+
+`show` prints every file a consumer reads, each under its consumer's name and its path:
+the model list first, then the settings file where the consumer has one (pi's
+`settings.json`, omp's `config.yml`). It asks no provider and writes nothing. A file that
+does not exist is named and reported as missing.
+
+The value of every member whose key ends in `apiKey`, `api_key`, `token`, `secret`,
+`password`, or `authorization` is printed as `<redacted>`, whether it holds a key or the
+command that fetches one. On a terminal the text is colored by syntax and paged through `$PAGER`; `--no-pager`
+prints it straight. Through a pipe it is the file's own text with those values replaced,
+and `--color` colors it there too, for a pager of your own choosing. That pager has to
+pass color through: `less` and macOS's `more` both take `-R` for it
+(`model-sync show --color | more -R`).
+
 ## Backups
 
 `apply` copies each file it is about to replace to
 `~/.local/state/model-sync/backups/<consumer>/<timestamp>-<filename>`, mode 600, and
 prints the path. The new file is written beside the old one and renamed over it, with the
 old file's permissions. A symlinked file is written through the link. pi's `settings.json`
-is backed up and written the same way when a stale default is replaced or removed.
+and omp's `config.yml` are backed up and written the same way when a stale setting is
+replaced or removed.
 
 ## Adding a provider kind
 
@@ -191,7 +287,8 @@ Subclass `Consumer` in a new module under `src/model_sync/consumers/`, decorate 
 8. `text` returns the file as it would be written.
 
 Backups and the atomic write are inherited. A consumer whose settings live in a second
-file, as pi's do, also overrides `pending` to name that file when it has been edited.
+file, as pi's and omp's do, also overrides `pending` to name that file when it has been
+edited.
 
 ## Limits
 
